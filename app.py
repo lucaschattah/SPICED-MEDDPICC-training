@@ -4,11 +4,21 @@ import re
 from flask import Flask, render_template, request, jsonify, session
 from dotenv import load_dotenv
 from groq import Groq
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 
 load_dotenv()
 
 app = Flask(__name__)
 app.secret_key = os.urandom(24)
+
+limiter = Limiter(app=app, key_func=get_remote_address, default_limits=[])
+
+@app.after_request
+def add_security_headers(response):
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 MODEL = "llama-3.3-70b-versatile"
@@ -113,17 +123,22 @@ def get_products():
 
 
 @app.route("/chat", methods=["POST"])
+@limiter.limit("30 per minute")
 def chat():
     data = request.get_json()
     message = data.get("message", "").strip()
     if not message:
         return jsonify({"error": "empty message"}), 400
+    if len(message) > 2000:
+        return jsonify({"error": "mensagem muito longa (máx 2000 caracteres)"}), 400
 
     scenario = session.get("scenario")
     if not scenario:
         return jsonify({"error": "no scenario set"}), 400
 
     history = session.get("history", [])
+    if len(history) > 40:
+        history = history[-40:]
 
     system_prompt = ROLEPLAY_SYSTEM.format(
         name=scenario["persona_name"],
@@ -231,6 +246,7 @@ Rules:
 - Return ONLY valid JSON: {{"hints":[{{"label":"<LETTER: field name>","question":"<the question to ask>"}}]}}"""
 
 @app.route("/dicas", methods=["POST"])
+@limiter.limit("20 per minute")
 def dicas():
     scenario = session.get("scenario")
     if not scenario:
@@ -286,6 +302,7 @@ Return ONLY valid JSON:
 {{"overall_score":<int>,"spiced":{{"S":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"P":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"I":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"CE":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"D":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}}}},"meddpicc":{{"M":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"E":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"D":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"D2":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"PP":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"IP":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"C":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}},"C2":{{"score":<int>,"feedback":"<1-2 sent>","ideal":"<text>"}}}}}}"""
 
 @app.route("/avaliar", methods=["POST"])
+@limiter.limit("10 per minute")
 def avaliar():
     data = request.get_json()
     spiced = data.get("spiced", {})
